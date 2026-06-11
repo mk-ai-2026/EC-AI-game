@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>⚡ COC TIME MACHINE</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{background:#07070F;color:#E8E8F0;font-family:'Share Tech Mono',monospace;}
+input,textarea,button,select{font-family:'Share Tech Mono',monospace;}
+@keyframes neonPulse{0%,100%{text-shadow:0 0 8px currentColor,0 0 22px currentColor;}50%{text-shadow:0 0 4px currentColor,0 0 10px currentColor;}}
+@keyframes gridMove{from{background-position-y:0;}to{background-position-y:44px;}}
+@keyframes jumpFlash{0%{opacity:0;}12%{opacity:1;}70%{opacity:1;}100%{opacity:0;}}
+@keyframes slideUp{from{transform:translateY(18px);opacity:0;}to{transform:translateY(0);opacity:1;}}
+@keyframes ledBlink{0%,100%{opacity:1;}50%{opacity:0.45;}}
+.neon{animation:neonPulse 2.4s infinite;}
+.up{animation:slideUp 0.35s ease forwards;}
+.led{animation:ledBlink 1.1s infinite;}
+input[type=range]{accent-color:#FF8000;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const {useState,useEffect,useRef,useCallback}=React;
+
+/* ════════════════════════════════════════════════════
+   ⚙️ KONFIGURÁCIA — VLOŽ SVOJE SUPABASE ÚDAJE
+   1. supabase.com -> New project (free)
+   2. SQL Editor -> spusti setup.sql (prilozeny subor)
+   3. Settings -> API -> skopiruj URL a anon key sem:
+   ════════════════════════════════════════════════════ */
+const SUPABASE_URL = "https://rlexmsriptthukdhctuo.supabase.co";        // napr. https://abcdefgh.supabase.co
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJsZXhtc3JpcHR0aHVrZGhjdHVvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODExODI5NjgsImV4cCI6MjA5Njc1ODk2OH0.p5Ex4pu0M7SzzfkRcPnTYXyUdgP960HP3Rv-qokLr34";       // dlhy string zacinajuci eyJ...
+
+const CONFIGURED = SUPABASE_URL.startsWith("https://");
+const sb = CONFIGURED ? supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+
+/* ── storage layer (Supabase KV) ── */
+const GKEY="game";
+const pKey=(gid,pid)=>`g${gid}:p:${pid}`;
+const pPrefix=(gid)=>`g${gid}:p:`;
+
+async function sGet(key){
+  try{const {data}=await sb.from("bttf_kv").select("v").eq("k",key).maybeSingle();return data?data.v:null;}
+  catch(e){return null;}
+}
+async function sSet(key,val){
+  try{await sb.from("bttf_kv").upsert({k:key,v:val,updated_at:new Date().toISOString()});return true;}
+  catch(e){console.error(e);return false;}
+}
+async function listPlayers(gid){
+  try{
+    const {data}=await sb.from("bttf_kv").select("v").like("k",pPrefix(gid)+"%");
+    return (data||[]).map(r=>r.v).sort((a,b)=>(a.joinedAt||0)-(b.joinedAt||0));
+  }catch(e){return [];}
+}
+
+/* ── game constants ── */
+const STAGE_YEARS=[2026,1985,1955,2015,2045];
+const STAGES=[
+  {year:2026,place:"BRATISLAVA",title:"NÁSTUP POSÁDKY",icon:"🚀",desc:"Pripoj sa, vytvor profil agenta"},
+  {year:1985,place:"HILL VALLEY",title:"KORENE PROBLÉMOV",icon:"🔥",desc:"Výzvy sa odhaľujú"},
+  {year:1955,place:"TANEČNÁ ZÁBAVA",title:"ENCHANTMENT UNDER THE SEA",icon:"💃",desc:"Ponúkni pomoc — vytvor posádku"},
+  {year:2015,place:"HOVERBOARD ÉRA",title:"AI PITCH ARÉNA",icon:"🛹",desc:"Navrhni riešenie, pitchni, hlasuj"},
+  {year:2045,place:"AI-READY BUDÚCNOSŤ",title:"ČASOVÝ SKOK",icon:"⚡",desc:"Kam ťa hodí tvoj výkon?"},
+];
+const AI_CAPS=[
+  {id:1,e:"📄",n:"Číta dokumenty"},{id:2,e:"✍️",n:"Generuje texty"},
+  {id:3,e:"🏷️",n:"Triedi & taguje"},{id:4,e:"👁️",n:"Vidí & skenuje"},
+  {id:5,e:"🎧",n:"Prepis hovorov"},{id:6,e:"📈",n:"Predikuje"},
+  {id:7,e:"💡",n:"Odporúča"},{id:8,e:"🔍",n:"Hľadá info"},
+  {id:9,e:"💬",n:"Chatbot & FAQ"},{id:10,e:"⚙️",n:"Automatizuje"},
+  {id:11,e:"💻",n:"Kóduje"},{id:12,e:"🔔",n:"Monitoruje"},
+];
+const DEPS=["Marketing","Obchod","Podpora","Operácie","Financie","HR","IT","Manažment","Iné"];
+const C={bg:"#07070F",panel:"#0D0D1A",line:"#1C1C30",orange:"#FF8000",cyan:"#00E5FF",magenta:"#FF2D95",red:"#FF3131",green:"#39FF14",yellow:"#FFD400",text:"#E8E8F0",dim:"#7A7A95"};
+const ORB={fontFamily:"'Orbitron',sans-serif"};
+const MONO={fontFamily:"'Share Tech Mono',monospace"};
+
+function crewScore(owner,stars){
+  const caps=(owner.caps||[]).length;
+  return (stars||0)*6+(owner.hours||0)+caps*2+(owner.action&&owner.action.trim()?8:0);
+}
+function destYear(score){if(score>=40)return 2045;if(score>=25)return 2035;if(score>=12)return 2026;return 1998;}
+const YEAR_LABEL={2045:"AI UTÓPIA 🦾",2035:"AI NÁSKOK 🚀",2026:"PRÍTOMNOSŤ 😐",1998:"DIAL-UP ÉRA 📠"};
+
+function computeCOC(players,game){
+  const pairs=players.filter(p=>p.acceptedHelper);
+  const stars=game&&game.stars?game.stars:{};
+  return players.length*5
+    +players.filter(p=>p.challenge).length*3
+    +pairs.length*10
+    +pairs.reduce((a,p)=>a+(p.caps?p.caps.length:0),0)*2
+    +pairs.filter(p=>p.action&&p.action.trim()).length*10
+    +pairs.reduce((a,p)=>a+(p.hours||0),0)
+    +Object.values(stars).reduce((a,n)=>a+(n||0)*4,0)
+    +((game&&game.stage)||0)*8;
+}
+
+/* ── shared UI ── */
+function RetroBg({children}){
+  return(
+    <div style={{minHeight:"100vh",background:C.bg,color:C.text,position:"relative",overflow:"hidden"}}>
+      <div style={{position:"fixed",left:0,right:0,bottom:0,height:"42vh",pointerEvents:"none",opacity:0.5,
+        background:`linear-gradient(transparent, ${C.bg} 92%),repeating-linear-gradient(0deg, ${C.magenta}22 0 2px, transparent 2px 44px),repeating-linear-gradient(90deg, ${C.magenta}22 0 2px, transparent 2px 44px)`,
+        transform:"perspective(340px) rotateX(58deg) scale(1.6)",transformOrigin:"bottom",animation:"gridMove 2.6s linear infinite"}}/>
+      <div style={{position:"fixed",top:0,left:0,right:0,height:"40vh",pointerEvents:"none",background:`radial-gradient(ellipse at 50% 0%, ${C.orange}14, transparent 70%)`}}/>
+      <div style={{position:"relative",zIndex:1}}>{children}</div>
+    </div>
+  );
+}
+
+function TimeCircuits({stage}){
+  const dest=STAGE_YEARS[Math.min(stage+1,4)];
+  const present=STAGE_YEARS[stage];
+  const last=STAGE_YEARS[Math.max(stage-1,0)];
+  const Row=({label,year,color,blink})=>(
+    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,padding:"7px 14px",background:"#000",border:`1px solid ${C.line}`,borderRadius:4}}>
+      <span style={{...MONO,fontSize:10,color:C.dim,letterSpacing:2}}>{label}</span>
+      <span className={blink?"led":""} style={{...ORB,fontWeight:900,fontSize:"clamp(16px,3.4vw,24px)",color,textShadow:`0 0 10px ${color}`}}>
+        {String(year).split("").map((d,i)=><span key={i} style={{display:"inline-block",minWidth:"0.72em",textAlign:"center"}}>{d}</span>)}
+      </span>
+    </div>
+  );
+  return(
+    <div style={{display:"flex",flexDirection:"column",gap:5,background:C.panel,border:`2px solid ${C.line}`,borderRadius:8,padding:8}}>
+      <Row label="DESTINATION TIME" year={dest} color={C.red}/>
+      <Row label="PRESENT TIME" year={present} color={C.green} blink/>
+      <Row label="LAST TIME DEPARTED" year={last} color={C.yellow}/>
+    </div>
+  );
+}
+
+function NeonBtn({children,onClick,color=C.orange,disabled=false,style={},small=false}){
+  return(
+    <button onClick={onClick} disabled={disabled} style={{
+      background:"transparent",color,border:`2px solid ${color}`,borderRadius:6,
+      padding:small?"8px 14px":"13px 26px",fontSize:small?12:15,fontWeight:700,
+      ...ORB,letterSpacing:1.5,textTransform:"uppercase",
+      cursor:disabled?"not-allowed":"pointer",opacity:disabled?0.3:1,
+      boxShadow:disabled?"none":`0 0 12px ${color}44, inset 0 0 12px ${color}22`,
+      textShadow:`0 0 8px ${color}`,transition:"all 0.15s",...style}}>{children}</button>
+  );
+}
+
+function Panel({children,style={},glow}){
+  return <div style={{background:C.panel,border:`1.5px solid ${glow||C.line}`,borderRadius:10,padding:18,boxShadow:glow?`0 0 18px ${glow}33`:"none",...style}}>{children}</div>;
+}
+
+function Vault({coc}){
+  return(
+    <div style={{display:"flex",alignItems:"center",gap:10,background:"#000",border:`2px solid ${C.orange}`,borderRadius:8,padding:"8px 16px",boxShadow:`0 0 16px ${C.orange}44`}}>
+      <span style={{fontSize:20}}>🗄️</span>
+      <div>
+        <div key={coc} style={{...ORB,fontWeight:900,fontSize:22,color:C.orange,textShadow:`0 0 10px ${C.orange}`,lineHeight:1}}>{coc}</div>
+        <div style={{...MONO,fontSize:9,color:C.dim,letterSpacing:2}}>COC PAPIEROV</div>
+      </div>
+    </div>
+  );
+}
+
+function JumpOverlay({toYear,onDone}){
+  useEffect(()=>{const t=setTimeout(onDone,2200);return()=>clearTimeout(t);},[]);
+  return(
+    <div style={{position:"fixed",inset:0,zIndex:99,background:"#fff",animation:"jumpFlash 2.2s ease forwards",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}}>
+      <div style={{...ORB,fontWeight:900,fontSize:"clamp(34px,9vw,80px)",color:"#000"}}>⚡ 88 MPH ⚡</div>
+      <div style={{...MONO,fontSize:"clamp(16px,4vw,28px)",color:"#000",marginTop:8}}>TIME JUMP → {toYear}</div>
+    </div>
+  );
+}
+
+function Lab({children,color=C.dim}){
+  return <div style={{...MONO,fontSize:10,color,letterSpacing:2,textTransform:"uppercase",marginBottom:6}}>{children}</div>;
+}
+const INP={width:"100%",background:"#000",border:`1.5px solid ${C.line}`,borderRadius:6,padding:"11px 13px",color:C.text,fontSize:14,outline:"none"};
+function Center({children}){return <div style={{minHeight:"100vh",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:24}}>{children}</div>;}
+
+/* ── QR (lokálne, žiadna externá služba) ── */
+function QRBox({text}){
+  const ref=useRef(null);
+  useEffect(()=>{
+    if(ref.current&&window.QRCode){
+      ref.current.innerHTML="";
+      new QRCode(ref.current,{text,width:200,height:200,colorDark:"#00E5FF",colorLight:"#07070F",correctLevel:QRCode.CorrectLevel.M});
+    }
+  },[text]);
+  return <div ref={ref} style={{display:"inline-block",padding:10,background:"#07070F",border:`2px solid ${C.cyan}`,borderRadius:8}}/>;
+}
+
+/* ── setup screen ak chyba konfiguracia ── */
+function NotConfigured(){
+  return(
+    <RetroBg>
+      <Center>
+        <h2 style={{...ORB,color:C.yellow,fontWeight:900,fontSize:24,marginBottom:16,textAlign:"center"}}>⚙️ CHÝBA KONFIGURÁCIA</h2>
+        <Panel glow={C.yellow} style={{maxWidth:520}}>
+          <div style={{...MONO,fontSize:13,color:C.text,lineHeight:2}}>
+            1. Vytvor free projekt na <span style={{color:C.cyan}}>supabase.com</span><br/>
+            2. SQL Editor → spusti <span style={{color:C.orange}}>setup.sql</span><br/>
+            3. Settings → API → skopíruj URL + anon key<br/>
+            4. Vlož ich do <span style={{color:C.orange}}>index.html</span> (riadky ~40)<br/>
+            5. Nahraj na GitHub Pages / Netlify
+          </div>
+        </Panel>
+      </Center>
+    </RetroBg>
+  );
+}
+
+/* ═══ ROLE SELECT ═══ */
+function RoleSelect({onPick}){
+  return(
+    <RetroBg>
+      <Center>
+        <div style={{...MONO,color:C.cyan,fontSize:13,letterSpacing:4,marginBottom:10}}>MK-AI PRESENTS</div>
+        <h1 className="neon" style={{...ORB,fontWeight:900,fontSize:"clamp(30px,8vw,72px)",color:C.orange,lineHeight:1,marginBottom:4,textAlign:"center"}}>COC TIME<br/>MACHINE</h1>
+        <div style={{...MONO,color:C.magenta,fontSize:"clamp(12px,3vw,18px)",letterSpacing:3,marginBottom:36}}>2026 → 1985 → 1955 → 2015 → 2045</div>
+        <div style={{display:"grid",gap:14,width:"100%",maxWidth:380}}>
+          <NeonBtn onClick={()=>onPick("host")} color={C.orange} style={{padding:"18px"}}>🖥️ SOM FACILITÁTOR</NeonBtn>
+          <NeonBtn onClick={()=>onPick("player")} color={C.cyan} style={{padding:"18px"}}>📱 SOM HRÁČ</NeonBtn>
+        </div>
+        <div style={{...MONO,color:C.dim,fontSize:11,marginTop:28,maxWidth:360,lineHeight:1.7,textAlign:"center"}}>
+          Hráme SPOLU. Vezieme COC certifikáty naprieč časom — každá vyriešená výzva pridá papiere do spoločného trezoru.
+        </div>
+      </Center>
+    </RetroBg>
+  );
+}
+
+/* ═══ HOST ═══ */
+function HostView(){
+  const [game,setGame]=useState(null);
+  const [players,setPlayers]=useState([]);
+  const [jumping,setJumping]=useState(null);
+  const [loaded,setLoaded]=useState(false);
+
+  const refresh=useCallback(async()=>{
+    const g=await sGet(GKEY);
+    setGame(g);
+    if(g)setPlayers(await listPlayers(g.gameId));
+    setLoaded(true);
+  },[]);
+  useEffect(()=>{refresh();const i=setInterval(refresh,3000);return()=>clearInterval(i);},[refresh]);
+
+  const newGame=async()=>{
+    const g={gameId:Date.now(),stage:0,stars:{},createdAt:Date.now()};
+    await sSet(GKEY,g);setGame(g);setPlayers([]);
+  };
+  const advance=async()=>{
+    if(!game)return;
+    const next=Math.min(game.stage+1,4);
+    setJumping(STAGE_YEARS[next]);
+    const g={...game,stage:next};
+    await sSet(GKEY,g);setGame(g);
+  };
+  const setStars=async(ownerId,n)=>{
+    const g={...game,stars:{...(game.stars||{}),[ownerId]:n}};
+    await sSet(GKEY,g);setGame(g);
+  };
+
+  if(!loaded)return <RetroBg><Center><span className="led" style={{...MONO,color:C.cyan}}>NAČÍTAVAM ČASOVÉ OBVODY...</span></Center></RetroBg>;
+  if(!game)return(
+    <RetroBg><Center>
+      <h2 style={{...ORB,color:C.orange,fontWeight:900,fontSize:28,marginBottom:18}}>ŽIADNA AKTÍVNA HRA</h2>
+      <NeonBtn onClick={newGame}>⚡ ZALOŽIŤ NOVÚ CESTU ČASOM</NeonBtn>
+    </Center></RetroBg>
+  );
+
+  const stage=game.stage;
+  const st=STAGES[stage];
+  const coc=computeCOC(players,game);
+  const crews=players.filter(p=>p.acceptedHelper);
+  const url=window.location.origin+window.location.pathname;
+
+  return(
+    <RetroBg>
+      {jumping&&<JumpOverlay toYear={jumping} onDone={()=>setJumping(null)}/>}
+      <div style={{maxWidth:1000,margin:"0 auto",padding:"18px 16px 60px"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"stretch",gap:14,flexWrap:"wrap",marginBottom:18}}>
+          <div style={{flex:"1 1 320px"}}><TimeCircuits stage={stage}/></div>
+          <div style={{display:"flex",flexDirection:"column",gap:8,justifyContent:"center"}}>
+            <Vault coc={coc}/>
+            <button onClick={newGame} style={{...MONO,background:"none",border:`1px solid ${C.line}`,borderRadius:5,color:C.dim,fontSize:10,padding:"5px 10px",cursor:"pointer",letterSpacing:1}}>RESET HRY</button>
+          </div>
+        </div>
+
+        <div className="up" style={{marginBottom:18}}>
+          <div style={{...MONO,color:C.cyan,fontSize:12,letterSpacing:3}}>{st.icon} ROK {st.year} · {st.place}</div>
+          <h2 className="neon" style={{...ORB,fontWeight:900,fontSize:"clamp(22px,5vw,40px)",color:C.orange,lineHeight:1.05}}>{st.title}</h2>
+          <div style={{...MONO,color:C.dim,fontSize:12,marginTop:4}}>{st.desc}</div>
+        </div>
+
+        {stage===0&&(
+          <div className="up">
+            <div style={{display:"grid",gridTemplateColumns:"minmax(230px,290px) 1fr",gap:18,alignItems:"start"}}>
+              <Panel glow={C.cyan} style={{textAlign:"center"}}>
+                <Lab color={C.cyan}>PRIPOJ SA — NASKENUJ QR</Lab>
+                <QRBox text={url}/>
+                <div style={{...MONO,fontSize:10,color:C.dim,marginTop:10,wordBreak:"break-all",lineHeight:1.6}}>{url}</div>
+                <div style={{...MONO,fontSize:10,color:C.cyan,marginTop:8}}>→ na mobile zvoľ „SOM HRÁČ"</div>
+              </Panel>
+              <div>
+                <Lab>POSÁDKA NA PALUBE ({players.length})</Lab>
+                <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(225px,1fr))",gap:10}}>
+                  {players.map(p=>(
+                    <Panel key={p.id} glow={C.cyan} style={{padding:13}}>
+                      <div style={{...ORB,fontWeight:700,fontSize:13,marginBottom:2}}>🧑‍🚀 {p.name}</div>
+                      <div style={{...MONO,fontSize:10,color:C.dim,marginBottom:7}}>{p.dep||"—"}</div>
+                      <div style={{fontSize:11,color:C.red,lineHeight:1.4,marginBottom:4}}>🔥 {p.challenge}</div>
+                      <div style={{fontSize:11,color:C.green,lineHeight:1.4}}>⭐ {p.superpower}</div>
+                    </Panel>
+                  ))}
+                  {players.length===0&&<div style={{...MONO,color:C.dim,fontSize:12,padding:16}} className="led">ČAKÁM NA AGENTOV...</div>}
+                </div>
+              </div>
+            </div>
+            <NeonBtn onClick={advance} disabled={players.length<2} style={{width:"100%",marginTop:22,padding:16}}>
+              ⚡ {players.length<2?"POTREBUJEME ASPOŇ 2 AGENTOV":`88 MPH → ROK 1985 (${players.length} AGENTOV)`}
+            </NeonBtn>
+          </div>
+        )}
+
+        {stage===1&&(
+          <div className="up">
+            <div style={{...MONO,color:C.dim,fontSize:12,marginBottom:14}}>Každý agent prečíta svoju výzvu NAHLAS. Tím počúva — v roku 1955 si budete ponúkať pomoc.</div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(250px,1fr))",gap:12,marginBottom:22}}>
+              {players.map(p=>(
+                <Panel key={p.id} glow={C.red}>
+                  <div style={{...ORB,fontWeight:700,fontSize:14,color:C.text,marginBottom:6}}>{p.name} <span style={{...MONO,fontSize:10,color:C.dim}}>· {p.dep}</span></div>
+                  <div style={{fontSize:13,color:C.red,lineHeight:1.5}}>🔥 {p.challenge}</div>
+                </Panel>
+              ))}
+            </div>
+            <NeonBtn onClick={advance} style={{width:"100%",padding:16}}>⚡ 88 MPH → ROK 1955: TANEČNÁ ZÁBAVA</NeonBtn>
+          </div>
+        )}
+
+        {stage===2&&(
+          <div className="up">
+            <div style={{...MONO,color:C.dim,fontSize:12,marginBottom:14}}>Hráči na mobiloch PONÚKAJÚ pomoc 💌 a majitelia výziev si VYBERAJÚ parťáka:</div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(260px,1fr))",gap:12,marginBottom:22}}>
+              {players.map(p=>{
+                const offers=players.filter(x=>(x.offers||[]).includes(p.id));
+                const helper=p.acceptedHelper==="AI"?{name:"🤖 AI Co-pilot"}:players.find(x=>x.id===p.acceptedHelper);
+                return(
+                  <Panel key={p.id} glow={helper?C.green:offers.length>0?C.magenta:C.line}>
+                    <div style={{...ORB,fontWeight:700,fontSize:14,marginBottom:4}}>{p.name}</div>
+                    <div style={{fontSize:12,color:C.red,lineHeight:1.4,marginBottom:8}}>🔥 {p.challenge}</div>
+                    {helper
+                      ?<div style={{...MONO,fontSize:12,color:C.green}}>💚 V POSÁDKE S: {helper.name}</div>
+                      :offers.length>0
+                        ?<div style={{...MONO,fontSize:12,color:C.magenta}} className="led">💌 {offers.length} PONÚK: {offers.map(o=>o.name).join(", ")}</div>
+                        :<div style={{...MONO,fontSize:11,color:C.dim}} className="led">ČAKÁ NA PONUKY...</div>
+                    }
+                  </Panel>
+                );
+              })}
+            </div>
+            <NeonBtn onClick={advance} disabled={!players.every(p=>p.acceptedHelper)} style={{width:"100%",padding:16}}>
+              ⚡ {players.every(p=>p.acceptedHelper)?"88 MPH → ROK 2015: PITCH ARÉNA":`EŠTE ${players.filter(p=>!p.acceptedHelper).length} BEZ POSÁDKY`}
+            </NeonBtn>
+          </div>
+        )}
+
+        {stage===3&&(
+          <div className="up">
+            <div style={{...MONO,color:C.dim,fontSize:12,marginBottom:14}}>Posádky vypĺňajú na mobiloch. Potom: 60s PITCH naživo → tím hlasuje → klikni hviezdy (+4 COC/hviezda).</div>
+            {players.map(p=>{
+              const helper=p.acceptedHelper==="AI"?{name:"🤖 AI Co-pilot"}:players.find(x=>x.id===p.acceptedHelper);
+              if(!helper)return null;
+              const stars=(game.stars||{})[p.id]||0;
+              return(
+                <Panel key={p.id} glow={C.orange} style={{marginBottom:14}}>
+                  <div style={{display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:8,marginBottom:8}}>
+                    <div>
+                      <span style={{...ORB,fontWeight:900,fontSize:15,color:C.orange}}>{p.name} × {helper.name}</span>
+                      <div style={{fontSize:12,color:C.red,marginTop:3}}>🔥 {p.challenge}</div>
+                    </div>
+                    <PitchTimer/>
+                  </div>
+                  <div style={{display:"flex",flexWrap:"wrap",gap:5,marginBottom:8}}>
+                    {(p.caps||[]).map(id=>{const c=AI_CAPS.find(x=>x.id===id);return c?<span key={id} style={{...MONO,fontSize:11,color:C.cyan,border:`1px solid ${C.cyan}55`,borderRadius:4,padding:"2px 8px"}}>{c.e} {c.n}</span>:null;})}
+                    {(p.caps||[]).length===0&&<span className="led" style={{...MONO,fontSize:11,color:C.dim}}>POSÁDKA EŠTE VYPĹŇA...</span>}
+                  </div>
+                  <div style={{display:"flex",gap:18,flexWrap:"wrap",alignItems:"center"}}>
+                    <span style={{...MONO,fontSize:12,color:C.yellow}}>⏱ {p.hours||0} h/týž ≈ {(p.hours||0)*46} h/rok</span>
+                    {p.action&&<span style={{...MONO,fontSize:12,color:C.green}}>🛠 {p.action}</span>}
+                  </div>
+                  <div style={{display:"flex",gap:4,marginTop:10,alignItems:"center"}}>
+                    <span style={{...MONO,fontSize:10,color:C.dim,marginRight:6}}>HLASOVANIE:</span>
+                    {[1,2,3,4,5].map(n=>(
+                      <button key={n} onClick={()=>setStars(p.id,n)} style={{fontSize:22,background:"none",border:"none",cursor:"pointer",filter:n<=stars?"drop-shadow(0 0 6px #FFD400)":"grayscale(1) opacity(0.3)"}}>⭐</button>
+                    ))}
+                    {stars>0&&<span style={{...MONO,fontSize:12,color:C.orange,marginLeft:8}}>+{stars*4} COC</span>}
+                  </div>
+                </Panel>
+              );
+            })}
+            <NeonBtn onClick={advance} disabled={!crews.every(p=>((game.stars||{})[p.id]||0)>0)} style={{width:"100%",padding:16}}>
+              ⚡ 88 MPH → ROK 2045: ČASOVÝ SKOK
+            </NeonBtn>
+          </div>
+        )}
+
+        {stage===4&&<HostFinale players={players} game={game} coc={coc}/>}
+      </div>
+    </RetroBg>
+  );
+}
+
+function PitchTimer(){
+  const [t,setT]=useState(60);
+  const [run,setRun]=useState(false);
+  useEffect(()=>{
+    if(!run||t<=0)return;
+    const i=setInterval(()=>setT(p=>p-1),1000);
+    return()=>clearInterval(i);
+  },[run,t<=0]);
+  const col=t>30?C.green:t>10?C.yellow:C.red;
+  return run||t<60?(
+    <div style={{...ORB,fontWeight:900,fontSize:24,color:col,textShadow:`0 0 10px ${col}`}} className={t<=10&&t>0?"led":""}>
+      {t===0?"ČAS!":`0:${String(t).padStart(2,"0")}`}
+      {t===0&&<button onClick={()=>{setT(60);setRun(false);}} style={{...MONO,marginLeft:8,fontSize:10,background:"none",border:`1px solid ${C.line}`,color:C.dim,borderRadius:4,padding:"2px 7px",cursor:"pointer"}}>↺</button>}
+    </div>
+  ):(
+    <NeonBtn small color={C.green} onClick={()=>setRun(true)}>▶ PITCH 60s</NeonBtn>
+  );
+}
+
+function HostFinale({players,game,coc}){
+  const crews=players.filter(p=>p.acceptedHelper);
+  const totalHours=crews.reduce((a,p)=>a+(p.hours||0),0);
+  const [copied,setCopied]=useState(false);
+  const helperName=(p)=>p.acceptedHelper==="AI"?"🤖 AI Co-pilot":((players.find(x=>x.id===p.acceptedHelper)||{}).name||"?");
+  const rows=crews.map(p=>{
+    const stars=(game.stars||{})[p.id]||0;
+    const score=crewScore(p,stars);
+    return {p,stars,score,year:destYear(score)};
+  }).sort((a,b)=>b.score-a.score);
+  const YEARS=[1998,2026,2035,2045];
+
+  const exportText=`════════════════════════════════════
+⚡ COC TIME MACHINE — PROTOKOL CESTY
+════════════════════════════════════
+🗄️ TREZOR: ${coc} COC · 👥 ${players.length} agentov · 🤝 ${crews.length} posádok
+⏱️ UŠETRENÉ: ${totalHours} h/týž ≈ ${totalHours*46} h/rok
+
+━━━ ČASOVÉ SKOKY ━━━
+${rows.map(r=>`→ ${r.year} (${YEAR_LABEL[r.year]}): ${r.p.name} × ${helperName(r.p)} [${r.score} b]`).join("\n")}
+
+━━━ POSÁDKY ━━━
+${rows.map((r,i)=>{
+  const caps=(r.p.caps||[]).map(id=>{const c=AI_CAPS.find(x=>x.id===id);return c?c.n:"";}).join(", ");
+  return `${i+1}. ${r.p.name} × ${helperName(r.p)}\n   Výzva: ${r.p.challenge}\n   AI: ${caps||"—"}\n   Úspora: ${r.p.hours||0} h/týž · Krok: ${r.p.action||"—"} · ${"★".repeat(r.stars)}`;
+}).join("\n\n")}
+
+Facilitácia: MK-AI s.r.o.`;
+
+  return(
+    <div className="up">
+      <Panel glow={C.orange} style={{textAlign:"center",marginBottom:20}}>
+        <Lab color={C.orange}>🗄️ SPOLOČNÝ TREZOR</Lab>
+        <div className="neon" style={{...ORB,fontWeight:900,fontSize:"clamp(50px,11vw,90px)",color:C.orange,lineHeight:1}}>{coc}</div>
+        <div style={{...MONO,fontSize:12,color:C.dim,marginTop:4}}>COC PAPIEROV — SPOLU · ⏱ {totalHours} h/týž ≈ <span style={{color:C.yellow}}>{totalHours*46} h/rok</span></div>
+      </Panel>
+      <Lab color={C.cyan}>ČASOVÁ OS — KAM SA KTO DOSTAL</Lab>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:22}}>
+        {YEARS.map(y=>(
+          <Panel key={y} glow={y===2045?C.green:y===1998?C.red:C.line} style={{padding:12,minHeight:120}}>
+            <div style={{...ORB,fontWeight:900,fontSize:20,color:y===2045?C.green:y===1998?C.red:C.cyan,textAlign:"center"}}>{y}</div>
+            <div style={{...MONO,fontSize:9,color:C.dim,textAlign:"center",marginBottom:8}}>{YEAR_LABEL[y]}</div>
+            {rows.filter(r=>r.year===y).map(r=>(
+              <div key={r.p.id} style={{...MONO,fontSize:11,color:C.text,background:"#000",border:`1px solid ${C.line}`,borderRadius:4,padding:"4px 7px",marginBottom:4}}>
+                {r.p.name} × {helperName(r.p)} <span style={{color:C.orange}}>{r.score}b</span>
+              </div>
+            ))}
+          </Panel>
+        ))}
+      </div>
+      <Panel style={{marginBottom:18}}>
+        <Lab>📋 EXPORT PROTOKOLU</Lab>
+        <pre style={{...MONO,fontSize:11,color:C.dim,lineHeight:1.7,whiteSpace:"pre-wrap",maxHeight:160,overflow:"auto",background:"#000",border:`1px solid ${C.line}`,borderRadius:6,padding:12}}>{exportText}</pre>
+        <NeonBtn small onClick={()=>{navigator.clipboard.writeText(exportText);setCopied(true);setTimeout(()=>setCopied(false),2000);}} style={{marginTop:10}}>
+          {copied?"✓ SKOPÍROVANÉ":"📋 KOPÍROVAŤ"}
+        </NeonBtn>
+      </Panel>
+    </div>
+  );
+}
+
+/* ═══ PLAYER ═══ */
+function PlayerView(){
+  const [game,setGame]=useState(null);
+  const [me,setMe]=useState(null);
+  const [players,setPlayers]=useState([]);
+  const [loaded,setLoaded]=useState(false);
+  const meRef=useRef(null);
+  meRef.current=me;
+
+  const refresh=useCallback(async()=>{
+    const g=await sGet(GKEY);
+    setGame(g);
+    if(g){
+      const ps=await listPlayers(g.gameId);
+      setPlayers(ps);
+      const hashId=window.location.hash.replace("#p","");
+      if(!meRef.current&&hashId){
+        const found=ps.find(p=>String(p.id)===hashId);
+        if(found)setMe(found);
+      }else if(meRef.current){
+        const fresh=ps.find(p=>p.id===meRef.current.id);
+        if(fresh&&fresh.updatedAt>=(meRef.current.updatedAt||0))setMe(fresh);
+      }
+    }
+    setLoaded(true);
+  },[]);
+  useEffect(()=>{refresh();const i=setInterval(refresh,3000);return()=>clearInterval(i);},[refresh]);
+
+  const saveMe=async(patch)=>{
+    if(!game)return;
+    const updated={...(me||{}),...patch,updatedAt:Date.now()};
+    setMe(updated);
+    await sSet(pKey(game.gameId,updated.id),updated);
+  };
+
+  if(!loaded)return <RetroBg><Center><span className="led" style={{...MONO,color:C.cyan}}>PRIPÁJAM SA...</span></Center></RetroBg>;
+  if(!game)return <RetroBg><Center><span className="led" style={{...MONO,color:C.yellow,textAlign:"center",lineHeight:2}}>ČAKÁM KÝM FACILITÁTOR<br/>ZALOŽÍ HRU...</span></Center></RetroBg>;
+
+  if(!me)return <PlayerJoin onJoin={async(profile)=>{
+    const id=Date.now()+Math.floor(Math.random()*999);
+    const p={...profile,id,offers:[],joinedAt:Date.now(),updatedAt:Date.now()};
+    setMe(p);
+    window.location.hash="p"+id;
+    await sSet(pKey(game.gameId,id),p);
+  }}/>;
+
+  const stage=game.stage;
+  const st=STAGES[stage];
+
+  return(
+    <RetroBg>
+      <div style={{maxWidth:520,margin:"0 auto",padding:"16px 14px 50px"}}>
+        <TimeCircuits stage={stage}/>
+        <div style={{margin:"14px 0 16px"}}>
+          <div style={{...MONO,color:C.cyan,fontSize:11,letterSpacing:2}}>{st.icon} ROK {st.year} · {st.place}</div>
+          <h2 style={{...ORB,fontWeight:900,fontSize:22,color:C.orange,lineHeight:1.1}}>{st.title}</h2>
+        </div>
+        <div style={{...MONO,fontSize:11,color:C.dim,marginBottom:14}}>🧑‍🚀 {me.name} · {me.dep}</div>
+
+        {stage===0&&<PlayerLobby me={me} players={players} saveMe={saveMe}/>}
+        {stage===1&&<PlayerChallenges me={me}/>}
+        {stage===2&&<PlayerDance me={me} players={players} saveMe={saveMe}/>}
+        {stage===3&&<PlayerPitch me={me} players={players} saveMe={saveMe}/>}
+        {stage===4&&<PlayerFinale me={me} players={players} game={game}/>}
+      </div>
+    </RetroBg>
+  );
+}
+
+function PlayerJoin({onJoin}){
+  const [f,setF]=useState({name:"",dep:"",challenge:"",superpower:""});
+  return(
+    <RetroBg>
+      <div style={{maxWidth:460,margin:"0 auto",padding:"40px 18px"}}>
+        <div style={{...MONO,color:C.cyan,fontSize:12,letterSpacing:3,marginBottom:6}}>REGISTRÁCIA AGENTA</div>
+        <h2 style={{...ORB,fontWeight:900,fontSize:26,color:C.orange,marginBottom:20}}>KTO SI, CESTOVATEĽ?</h2>
+        <Panel>
+          <Lab>MENO</Lab>
+          <input value={f.name} onChange={e=>setF({...f,name:e.target.value})} placeholder="Peter" style={{...INP,marginBottom:12}}/>
+          <Lab>ODDELENIE</Lab>
+          <select value={f.dep} onChange={e=>setF({...f,dep:e.target.value})} style={{...INP,marginBottom:12,cursor:"pointer"}}>
+            <option value="">Vyber...</option>{DEPS.map(d=><option key={d}>{d}</option>)}
+          </select>
+          <Lab color={C.red}>🔥 VÝZVA — ČO ŤA NAJVIAC BRZDÍ?</Lab>
+          <textarea value={f.challenge} onChange={e=>setF({...f,challenge:e.target.value})} rows={2} placeholder="Týždenný report mi žerie 4 hodiny ručnej roboty" style={{...INP,marginBottom:12,resize:"vertical"}}/>
+          <Lab color={C.green}>⭐ SUPERSCHOPNOSŤ — ČÍM VIEŠ POMÔCŤ?</Lab>
+          <textarea value={f.superpower} onChange={e=>setF({...f,superpower:e.target.value})} rows={2} placeholder="Excel makrá / AI prompty / poznám zákazníkov" style={{...INP,marginBottom:18,resize:"vertical"}}/>
+          <NeonBtn onClick={()=>onJoin(f)} disabled={!f.name||!f.challenge||!f.superpower} style={{width:"100%"}}>⚡ NASTÚPIŤ DO STROJA ČASU</NeonBtn>
+        </Panel>
+      </div>
+    </RetroBg>
+  );
+}
+
+function PlayerLobby({me,players,saveMe}){
+  const [edit,setEdit]=useState(false);
+  const [f,setF]=useState({name:me.name,dep:me.dep,challenge:me.challenge,superpower:me.superpower});
+  if(edit)return(
+    <Panel glow={C.cyan}>
+      <Lab>UPRAVIŤ PROFIL</Lab>
+      <input value={f.name} onChange={e=>setF({...f,name:e.target.value})} style={{...INP,marginBottom:10}}/>
+      <select value={f.dep} onChange={e=>setF({...f,dep:e.target.value})} style={{...INP,marginBottom:10,cursor:"pointer"}}>
+        <option value="">Vyber...</option>{DEPS.map(d=><option key={d}>{d}</option>)}
+      </select>
+      <textarea value={f.challenge} onChange={e=>setF({...f,challenge:e.target.value})} rows={2} style={{...INP,marginBottom:10,resize:"vertical"}}/>
+      <textarea value={f.superpower} onChange={e=>setF({...f,superpower:e.target.value})} rows={2} style={{...INP,marginBottom:14,resize:"vertical"}}/>
+      <NeonBtn small onClick={()=>{saveMe(f);setEdit(false);}}>✓ ULOŽIŤ</NeonBtn>
+    </Panel>
+  );
+  return(
+    <div className="up">
+      <Panel glow={C.green} style={{marginBottom:14}}>
+        <div style={{...MONO,fontSize:12,color:C.green}}>✓ SI NA PALUBE! Sleduj projektor — odlet čoskoro.</div>
+      </Panel>
+      <Lab>TVOJA KARTA AGENTA <button onClick={()=>setEdit(true)} style={{...MONO,marginLeft:6,fontSize:10,background:"none",border:`1px solid ${C.line}`,borderRadius:4,color:C.dim,padding:"1px 7px",cursor:"pointer"}}>✎ upraviť</button></Lab>
+      <Panel glow={C.cyan} style={{marginBottom:14}}>
+        <div style={{...ORB,fontWeight:700,fontSize:16,marginBottom:6}}>🧑‍🚀 {me.name}</div>
+        <div style={{fontSize:12,color:C.red,marginBottom:5,lineHeight:1.5}}>🔥 {me.challenge}</div>
+        <div style={{fontSize:12,color:C.green,lineHeight:1.5}}>⭐ {me.superpower}</div>
+      </Panel>
+      <div style={{...MONO,fontSize:11,color:C.dim}} className="led">NA PALUBE: {players.map(p=>p.name).join(" · ")}</div>
+    </div>
+  );
+}
+
+function PlayerChallenges({me}){
+  return(
+    <div className="up">
+      <Panel glow={C.red} style={{marginBottom:14}}>
+        <Lab color={C.red}>TVOJA VÝZVA — PRIPRAV SA PREČÍTAŤ JU NAHLAS</Lab>
+        <div style={{fontSize:15,color:C.text,lineHeight:1.6}}>🔥 {me.challenge}</div>
+      </Panel>
+      <div style={{...MONO,fontSize:12,color:C.dim,lineHeight:1.8}}>
+        Sleduj projektor. Keď príde rad na teba: prečítaj výzvu, doplň kontext. Tím počúva — o chvíľu ti budú ponúkať pomoc. 💌
+      </div>
+    </div>
+  );
+}
+
+function PlayerDance({me,players,saveMe}){
+  const others=players.filter(p=>p.id!==me.id);
+  const myOffers=me.offers||[];
+  const offersForMe=players.filter(p=>(p.offers||[]).includes(me.id));
+  const myHelper=me.acceptedHelper==="AI"?{name:"🤖 AI Co-pilot"}:players.find(p=>p.id===me.acceptedHelper);
+
+  const toggleOffer=(ownerId)=>{
+    const next=myOffers.includes(ownerId)?myOffers.filter(o=>o!==ownerId):[...myOffers,ownerId];
+    saveMe({offers:next});
+  };
+
+  return(
+    <div className="up">
+      <Panel glow={myHelper?C.green:C.magenta} style={{marginBottom:16}}>
+        <Lab color={C.magenta}>💌 PONUKY PRE TVOJU VÝZVU</Lab>
+        <div style={{fontSize:12,color:C.red,marginBottom:10}}>🔥 {me.challenge}</div>
+        {myHelper
+          ?<div style={{...MONO,fontSize:13,color:C.green}}>💚 TVOJ PARŤÁK: {myHelper.name} {me.acceptedHelper!=="AI"&&<button onClick={()=>saveMe({acceptedHelper:null})} style={{...MONO,marginLeft:6,fontSize:10,background:"none",border:`1px solid ${C.line}`,borderRadius:4,color:C.dim,padding:"1px 7px",cursor:"pointer"}}>zmeniť</button>}</div>
+          :offersForMe.length>0
+            ?<div style={{display:"flex",flexDirection:"column",gap:8}}>
+                {offersForMe.map(p=>(
+                  <div key={p.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,background:"#000",border:`1px solid ${C.magenta}55`,borderRadius:6,padding:"9px 12px"}}>
+                    <div>
+                      <div style={{...ORB,fontSize:13,fontWeight:700}}>{p.name}</div>
+                      <div style={{fontSize:11,color:C.green}}>⭐ {p.superpower}</div>
+                    </div>
+                    <NeonBtn small color={C.green} onClick={()=>saveMe({acceptedHelper:p.id})}>PRIJAŤ</NeonBtn>
+                  </div>
+                ))}
+              </div>
+            :<div className="led" style={{...MONO,fontSize:12,color:C.dim}}>ZATIAĽ ŽIADNE PONUKY...</div>
+        }
+        {!myHelper&&(
+          <button onClick={()=>saveMe({acceptedHelper:"AI"})} style={{...MONO,width:"100%",marginTop:12,background:"transparent",border:`1.5px dashed ${C.cyan}`,borderRadius:6,color:C.cyan,padding:"9px",fontSize:12,cursor:"pointer",letterSpacing:1}}>
+            🤖 NIKTO NEPOMÔŽE? VEZMI AI CO-PILOTA
+          </button>
+        )}
+      </Panel>
+
+      <Lab color={C.cyan}>💃 PONÚKNI POMOC — KOMU VIEŠ POMÔCŤ TY?</Lab>
+      <div style={{display:"flex",flexDirection:"column",gap:8}}>
+        {others.map(p=>{
+          const offered=myOffers.includes(p.id);
+          const taken=!!p.acceptedHelper;
+          return(
+            <div key={p.id} style={{background:C.panel,border:`1.5px solid ${offered?C.cyan:C.line}`,borderRadius:8,padding:"11px 13px",opacity:taken&&!offered?0.45:1}}>
+              <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"center"}}>
+                <div style={{flex:1}}>
+                  <div style={{...ORB,fontSize:13,fontWeight:700}}>{p.name}</div>
+                  <div style={{fontSize:11,color:C.red,lineHeight:1.4}}>🔥 {p.challenge}</div>
+                  {taken&&<div style={{...MONO,fontSize:10,color:C.green,marginTop:3}}>💚 už má parťáka</div>}
+                </div>
+                {!taken&&(
+                  <NeonBtn small color={offered?C.magenta:C.cyan} onClick={()=>toggleOffer(p.id)}>
+                    {offered?"💌 ✓":"PONÚKNUŤ"}
+                  </NeonBtn>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function PlayerPitch({me,players,saveMe}){
+  const iHelpFor=players.find(p=>p.acceptedHelper===me.id);
+  const myHelper=me.acceptedHelper==="AI"?{name:"🤖 AI Co-pilot"}:players.find(p=>p.id===me.acceptedHelper);
+
+  if(!me.acceptedHelper&&iHelpFor){
+    return(
+      <div className="up">
+        <Panel glow={C.cyan}>
+          <div style={{...MONO,fontSize:13,color:C.cyan,lineHeight:1.9}}>
+            💃 POMÁHAŠ: <strong>{iHelpFor.name}</strong><br/>
+            🔥 {iHelpFor.challenge}<br/><br/>
+            Sadnite si SPOLU — formulár vypĺňa {iHelpFor.name} na svojom mobile. Pripravte si 60-sekundový pitch!
+          </div>
+        </Panel>
+      </div>
+    );
+  }
+
+  const toggleCap=(id)=>{
+    const caps=me.caps||[];
+    saveMe({caps:caps.includes(id)?caps.filter(c=>c!==id):[...caps,id]});
+  };
+
+  return(
+    <div className="up">
+      <Panel glow={C.orange} style={{marginBottom:14}}>
+        <div style={{...ORB,fontWeight:900,fontSize:15,color:C.orange,marginBottom:4}}>POSÁDKA: {me.name} × {myHelper?myHelper.name:"?"}</div>
+        <div style={{fontSize:12,color:C.red}}>🔥 {me.challenge}</div>
+      </Panel>
+
+      <Lab color={C.cyan}>① AI SCHOPNOSTI PRE VAŠU VÝZVU</Lab>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:6,marginBottom:16}}>
+        {AI_CAPS.map(c=>{
+          const on=(me.caps||[]).includes(c.id);
+          return(
+            <button key={c.id} onClick={()=>toggleCap(c.id)} style={{
+              background:on?"#1A0E00":"#000",border:`1.5px solid ${on?C.orange:C.line}`,
+              borderRadius:7,padding:"8px 5px",cursor:"pointer",textAlign:"center",
+              boxShadow:on?`0 0 8px ${C.orange}55`:"none"}}>
+              <div style={{fontSize:17,marginBottom:2}}>{c.e}</div>
+              <div style={{...MONO,fontSize:9,color:on?C.orange:C.dim,lineHeight:1.3}}>{c.n}</div>
+            </button>
+          );
+        })}
+      </div>
+
+      <Lab color={C.yellow}>② KOĽKO HODÍN TÝŽDENNE TO UŠETRÍ?</Lab>
+      <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16}}>
+        <input type="range" min="0" max="20" value={me.hours||0} onChange={e=>saveMe({hours:+e.target.value})} style={{flex:1}}/>
+        <div style={{textAlign:"center",minWidth:100}}>
+          <div style={{...ORB,fontWeight:900,fontSize:19,color:C.yellow}}>{me.hours||0} h/týž</div>
+          <div style={{...MONO,fontSize:10,color:C.dim}}>≈ {(me.hours||0)*46} h/rok 🤯</div>
+        </div>
+      </div>
+
+      <Lab color={C.green}>③ PRVÝ KONKRÉTNY KROK (KTO / ČO / DOKEDY)</Lab>
+      <textarea value={me.action||""} onChange={e=>saveMe({action:e.target.value})} rows={2}
+        placeholder="Peter ukáže Zuzane Claude prompt na report — do piatku"
+        style={{...INP,resize:"vertical",marginBottom:16}}/>
+
+      <Panel glow={C.magenta}>
+        <div style={{...MONO,fontSize:12,color:C.magenta,lineHeight:1.8}}>
+          ④ PITCH: keď vás facilitátor vyvolá, máte 60 sekúnd presvedčiť tím. Hviezdy = COC do spoločného trezoru! ⭐
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
+function PlayerFinale({me,players,game}){
+  const owner=me.acceptedHelper?me:players.find(p=>p.acceptedHelper===me.id);
+  if(!owner)return <Panel><div style={{...MONO,color:C.dim}}>Sleduj projektor — veľké finále!</div></Panel>;
+  const stars=(game.stars||{})[owner.id]||0;
+  const score=crewScore(owner,stars);
+  const year=destYear(score);
+  const col=year===2045?C.green:year===1998?C.red:C.cyan;
+  return(
+    <div className="up" style={{textAlign:"center"}}>
+      <Lab>TVOJA POSÁDKA CESTUJE DO ROKU</Lab>
+      <div className="neon" style={{...ORB,fontWeight:900,fontSize:"clamp(60px,18vw,110px)",color:col,lineHeight:1}}>{year}</div>
+      <div style={{...MONO,fontSize:15,color:col,marginBottom:16}}>{YEAR_LABEL[year]}</div>
+      <Panel glow={col}>
+        <div style={{...MONO,fontSize:12,color:C.dim,lineHeight:2}}>
+          SKÓRE POSÁDKY: <span style={{color:C.orange}}>{score} bodov</span><br/>
+          {"★".repeat(stars)} · {(owner.caps||[]).length} AI schopností · {owner.hours||0} h/týž<br/>
+          {year===1998?"Dial-up modem ťa víta. Skús na ďalšom workshope viac! 📠":year===2045?"AI utópia — tvoja posádka je vzor! 🦾":"Solídny skok — budúcnosť je na dosah!"}
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
+/* ═══ ROOT ═══ */
+function App(){
+  const [role,setRole]=useState(null);
+  if(!CONFIGURED)return <NotConfigured/>;
+  if(!role)return <RoleSelect onPick={setRole}/>;
+  return role==="host"?<HostView/>:<PlayerView/>;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
